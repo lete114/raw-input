@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 
@@ -16,6 +17,12 @@ use crate::platform::{
 };
 
 static CORE_RUN_LOOP: Mutex<Option<CFRunLoop>> = Mutex::new(None);
+
+thread_local! {
+    /// Holds the event tap on the thread running the core run loop so the tap
+    /// callback can re-enable it after the system disables it.
+    static EVENT_TAP: RefCell<Option<CGEventTap<'static>>> = const { RefCell::new(None) };
+}
 
 impl CoreImpl for PlatformCore {
     fn start() -> Result<(), CoreError> {
@@ -87,8 +94,15 @@ impl PlatformCore {
         }
 
         tap.enable();
+        EVENT_TAP.with(|slot| {
+            *slot.borrow_mut() = Some(tap);
+        });
 
         unsafe { CFRunLoopRun() };
+
+        EVENT_TAP.with(|slot| {
+            slot.borrow_mut().take();
+        });
 
         {
             let mut guard = CORE_RUN_LOOP.lock().unwrap();
@@ -111,6 +125,21 @@ fn hook_event_callback(
     event_type: CGEventType,
     event: &CGEvent,
 ) -> CallbackResult {
+    if matches!(
+        event_type,
+        CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput
+    ) {
+        // The system disables the tap when a callback takes too long (or on
+        // user input) and expects the callback to re-enable it; otherwise no
+        // further events are delivered.
+        let _ = EVENT_TAP.try_with(|slot| {
+            if let Some(tap) = slot.borrow().as_ref() {
+                tap.enable();
+            }
+        });
+        return CallbackResult::Keep;
+    }
+
     if !IS_CORE_RUNNING.load(Ordering::Relaxed) {
         return CallbackResult::Keep;
     }
