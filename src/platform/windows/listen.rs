@@ -1,4 +1,4 @@
-use std::{ffi::c_void, mem::size_of, sync::atomic::Ordering};
+use std::{ffi::c_void, mem::size_of, sync::Arc, sync::atomic::Ordering};
 
 use windows::Win32::{
     Foundation::{LPARAM, WPARAM},
@@ -85,7 +85,7 @@ impl ListenImpl for PlatformListen {
             id,
             Subscriber {
                 status: Status::Active,
-                callback: Box::new(callback),
+                callback: Arc::new(callback),
             },
         );
         SubscriptionHandle { id }

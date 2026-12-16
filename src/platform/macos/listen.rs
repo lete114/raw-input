@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use core_graphics::event::{CGEvent, CGEventField, CGEventType, EventField};
@@ -73,7 +74,7 @@ impl ListenImpl for PlatformListen {
             id,
             Subscriber {
                 status: Status::Active,
-                callback: Box::new(callback),
+                callback: Arc::new(callback),
             },
         );
         SubscriptionHandle { id }
