@@ -1,7 +1,8 @@
 use crate::event::Event;
 use dashmap::DashMap;
 use once_cell::sync::Lazy;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 /// Represents the current lifecycle state of a subscriber.
 #[derive(Debug, PartialEq)]
@@ -15,7 +16,7 @@ pub enum Status {
 /// Internal container for a subscription callback.
 pub(crate) struct Subscriber {
     pub(crate) status: Status,
-    pub(crate) callback: Box<dyn Fn(Event) + Send + Sync + 'static>,
+    pub(crate) callback: Arc<dyn Fn(Event) + Send + Sync + 'static>,
 }
 
 /// Global counter to generate unique subscription IDs.
@@ -28,23 +29,43 @@ pub(crate) static CALLBACKS: Lazy<DashMap<u64, Subscriber>> = Lazy::new(DashMap:
 ///
 /// This function iterates through all registered callbacks and executes them
 /// if their status is set to `Active`.
+///
+/// No `DashMap` guard is held while a callback runs, so callbacks may safely
+/// call `unsubscribe`, `pause`, `resume`, or `unsubscribe_all` on themselves
+/// or other subscribers.
 pub(crate) fn dispatch(event: Event) {
-    for guard in CALLBACKS.iter() {
-        if guard.status == Status::Active {
-            (guard.callback)(event);
-        }
+    let ids: Vec<u64> = CALLBACKS
+        .iter()
+        .filter(|subscriber| subscriber.status == Status::Active)
+        .map(|subscriber| *subscriber.key())
+        .collect();
+
+    for id in ids {
+        // Re-check the status right before invoking: an earlier callback may
+        // have unsubscribed or paused this subscriber during the same round.
+        let callback = match CALLBACKS.get(&id) {
+            Some(subscriber) if subscriber.status == Status::Active => {
+                Arc::clone(&subscriber.callback)
+            }
+            _ => continue,
+        };
+
+        callback(event);
     }
 }
 
-/// Clears all subscribers and resets the ID counter.
+/// Clears all subscribers.
+///
+/// Subscription IDs are never reused, so stale handles from before this call
+/// cannot accidentally remove subscribers created afterwards.
 pub(crate) fn remove_all() {
     CALLBACKS.clear();
-    NEXT_ID.store(0, Ordering::SeqCst);
 }
 
 #[cfg(test)]
 mod tests {
     use serial_test::serial;
+    use std::sync::atomic::Ordering;
 
     use super::*;
     use crate::event::Event;
@@ -63,7 +84,7 @@ mod tests {
         let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
         CALLBACKS.insert(id, Subscriber {
             status: Status::Active,
-            callback: Box::new(move |_| { called_clone.store(true, Ordering::SeqCst); }),
+            callback: Arc::new(move |_| { called_clone.store(true, Ordering::SeqCst); }),
         });
         dispatch(dummy_event());
         assert!(called.load(Ordering::SeqCst), "active callback should be called");
@@ -79,7 +100,7 @@ mod tests {
         let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
         CALLBACKS.insert(id, Subscriber {
             status: Status::Paused,
-            callback: Box::new(move |_| { called_clone.store(true, Ordering::SeqCst); }),
+            callback: Arc::new(move |_| { called_clone.store(true, Ordering::SeqCst); }),
         });
         dispatch(dummy_event());
         assert!(!called.load(Ordering::SeqCst), "paused callback should not be called");
@@ -98,15 +119,40 @@ mod tests {
         let id2 = NEXT_ID.fetch_add(1, Ordering::SeqCst);
         CALLBACKS.insert(id1, Subscriber {
             status: Status::Active,
-            callback: Box::new(move |_| { a.store(true, Ordering::SeqCst); }),
+            callback: Arc::new(move |_| { a.store(true, Ordering::SeqCst); }),
         });
         CALLBACKS.insert(id2, Subscriber {
             status: Status::Paused,
-            callback: Box::new(move |_| { p.store(true, Ordering::SeqCst); }),
+            callback: Arc::new(move |_| { p.store(true, Ordering::SeqCst); }),
         });
         dispatch(dummy_event());
         assert!(active_called.load(Ordering::SeqCst), "active callback should be called");
         assert!(!paused_called.load(Ordering::SeqCst), "paused callback should not be called");
+        remove_all();
+    }
+
+    #[serial]
+    #[test]
+    fn test_dispatch_releases_registry_lock_before_callback() {
+        remove_all();
+        let writable = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let writable_clone = writable.clone();
+        let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+        CALLBACKS.insert(id, Subscriber {
+            status: Status::Active,
+            callback: Arc::new(move |_| {
+                // Callbacks are allowed to mutate the registry (unsubscribe/pause/resume).
+                // If dispatch still held a shard guard, this write attempt would report Locked.
+                if CALLBACKS.try_get_mut(&id).is_locked() {
+                    writable_clone.store(false, Ordering::SeqCst);
+                }
+            }),
+        });
+        dispatch(dummy_event());
+        assert!(
+            writable.load(Ordering::SeqCst),
+            "dispatch must not hold registry locks while invoking callbacks"
+        );
         remove_all();
     }
 
@@ -117,11 +163,10 @@ mod tests {
         let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
         CALLBACKS.insert(id, Subscriber {
             status: Status::Active,
-            callback: Box::new(|_| {}),
+            callback: Arc::new(|_| {}),
         });
         assert_eq!(CALLBACKS.len(), 1, "callback should exist before remove_all");
         remove_all();
         assert!(CALLBACKS.is_empty(), "callbacks should be empty after remove_all");
-        assert_eq!(NEXT_ID.load(Ordering::SeqCst), 0, "NEXT_ID should reset to 0");
     }
 }

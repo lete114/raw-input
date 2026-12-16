@@ -47,6 +47,7 @@ impl SubscriptionHandle {
 #[cfg(test)]
 mod tests {
     use serial_test::serial;
+    use std::sync::Arc;
 
     use super::*;
     use crate::dispatcher::{NEXT_ID, Subscriber, dispatch, remove_all};
@@ -61,7 +62,7 @@ mod tests {
         let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         CALLBACKS.insert(id, Subscriber {
             status: Status::Active,
-            callback: Box::new(|_| {}),
+            callback: Arc::new(|_| {}),
         });
         SubscriptionHandle { id }
     }
@@ -109,7 +110,7 @@ mod tests {
         let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         CALLBACKS.insert(id, Subscriber {
             status: Status::Active,
-            callback: Box::new(move |_| { called_clone.store(true, std::sync::atomic::Ordering::SeqCst); }),
+            callback: Arc::new(move |_| { called_clone.store(true, std::sync::atomic::Ordering::SeqCst); }),
         });
         let handle = SubscriptionHandle { id };
 
@@ -117,6 +118,31 @@ mod tests {
         handle.unsubscribe();
         dispatch(dummy_event());
         assert!(!called.load(std::sync::atomic::Ordering::SeqCst), "unsubscribed callback should not be called");
+
+        remove_all();
+    }
+
+    #[serial]
+    #[test]
+    fn test_remove_all_does_not_reuse_ids_and_stale_handle_is_harmless() {
+        remove_all();
+        let old_handle = insert_callback();
+        let old_id = old_handle.id;
+        remove_all();
+
+        let new_handle = insert_callback();
+        let new_id = new_handle.id;
+        assert_ne!(
+            old_id, new_id,
+            "remove_all must not reset the ID counter and reuse IDs"
+        );
+
+        // A stale handle from before remove_all must not remove the new subscriber.
+        old_handle.unsubscribe();
+        assert!(
+            CALLBACKS.contains_key(&new_id),
+            "stale handle unsubscribe must not delete a new subscriber"
+        );
 
         remove_all();
     }
