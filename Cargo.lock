@@ -345,6 +345,7 @@ dependencies = [
  "core-foundation",
  "core-graphics",
  "dashmap",
+ "log",
  "objc2",
  "objc2-app-kit",
  "objc2-core-graphics",

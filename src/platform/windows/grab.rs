@@ -12,9 +12,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::platform::{
     GrabImpl, PlatformGrab,
-    windows::common::{
-        GRAB_ALL, GRAB_FLAG, GRAB_KEYBOARD, GRAB_MOUSE_BUTTON, GRAB_MOUSE_MOVE, GRAB_MOUSE_WHEEL,
-        IS_GRAB_RUNNING, update_state,
+    windows::{
+        common::{
+            GRAB_ALL, GRAB_FLAG, GRAB_KEYBOARD, GRAB_MOUSE_BUTTON, GRAB_MOUSE_MOVE,
+            GRAB_MOUSE_WHEEL, IS_GRAB_RUNNING, update_state,
+        },
+        raw_input::warn_on_keyboard_raw_input_conflict,
     },
 };
 
@@ -27,6 +30,7 @@ impl GrabImpl for PlatformGrab {
             return;
         }
 
+        warn_on_keyboard_raw_input_conflict("Grab::start");
         GRAB_FLAG.fetch_or(GRAB_ALL, Ordering::SeqCst);
     }
 

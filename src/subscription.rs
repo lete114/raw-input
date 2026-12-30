@@ -12,6 +12,9 @@ impl SubscriptionHandle {
     ///
     /// # Example
     /// ```no_run
+    /// use raw_input::Listen;
+    ///
+    /// let handle = Listen::subscribe(|_| {});
     /// handle.pause();
     /// ```
     pub fn pause(&self) {
@@ -24,6 +27,9 @@ impl SubscriptionHandle {
     ///
     /// # Example
     /// ```no_run
+    /// use raw_input::Listen;
+    ///
+    /// let handle = Listen::subscribe(|_| {});
     /// handle.resume();
     /// ```
     pub fn resume(&self) {
@@ -37,6 +43,9 @@ impl SubscriptionHandle {
     ///
     /// # Example
     /// ```no_run
+    /// use raw_input::Listen;
+    ///
+    /// let handle = Listen::subscribe(|_| {});
     /// handle.unsubscribe();
     /// ```
     pub fn unsubscribe(self) {

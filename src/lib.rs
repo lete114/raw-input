@@ -28,7 +28,7 @@
 //! Listen::start();
 //! let handle = Listen::subscribe(|event| {
 //!     match event {
-//!         Event::KeyDown { key } => println!("Key pressed: {:?}", key),
+//!         Event::KeyDown { key, .. } => println!("Key pressed: {:?}", key),
 //!         Event::MouseMove { delta } => println!("Mouse moved by: {}, {}", delta.x, delta.y),
 //!         _ => {},
 //!     }
@@ -50,8 +50,13 @@
 mod dispatcher;
 mod event;
 mod key;
+mod keyboard_raw_input;
 mod platform;
 mod subscription;
+
+pub use crate::keyboard_raw_input::{
+    KeyboardRawInputConflict, KeyboardRawInputGuard, RawInputError, keyboard_raw_input_conflict,
+};
 
 #[rustfmt::skip]
 use crate::platform::{
@@ -125,6 +130,14 @@ pub enum CoreError {
     WindowsMouseHookError(String),
     /// Windows: Failed to register for Raw Input devices.
     WindowsRegisterRawInputError(String),
+    /// Windows: Keyboard Raw Input is registered by this process.
+    ///
+    /// While the target window is in the foreground, Windows may suppress
+    /// `WH_KEYBOARD_LL` events, so keyboard listening and grabbing can silently
+    /// stop working. Use `raw_input::KeyboardRawInputGuard` to
+    /// explicitly release keyboard Raw Input, or disable device-level keyboard
+    /// events in the host application.
+    WindowsKeyboardRawInputConflict(String),
 }
 
 /// The system background engine manager.
@@ -133,7 +146,7 @@ pub enum CoreError {
 ///
 /// # Example
 /// ```no_run
-/// use raw_input::Core;
+/// use raw_input::{Core, Listen};
 ///
 /// // Initialize and start the background event loop
 /// std::thread::spawn(|| {
@@ -358,7 +371,7 @@ impl Grab {
 /// // Subscribe to all global input events
 /// let handle = Listen::subscribe(|event| {
 ///     match event {
-///         Event::KeyDown { key } => println!("Key pressed: {:?}", key),
+///         Event::KeyDown { key, .. } => println!("Key pressed: {:?}", key),
 ///         Event::MouseMove { delta } => println!("Mouse delta: {:?}", delta),
 ///         _ => {},
 ///     }
@@ -450,10 +463,13 @@ impl Listen {
 /// use raw_input::{Simulate, Event, Key};
 ///
 /// // Simulate pressing the 'A' key
-/// Simulate::simulate(Event::KeyDown { key: Key::KeyA });
+/// Simulate::simulate(Event::KeyDown {
+///     key: Key::KeyA,
+///     code: None,
+/// });
 ///
 /// // Convenience methods for mouse
-/// Simulate::mouse_move(100, 100);
+/// Simulate::mouse_move(100.0, 100.0);
 /// ```
 pub struct Simulate;
 

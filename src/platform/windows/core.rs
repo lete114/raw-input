@@ -27,6 +27,7 @@ use crate::platform::{
     windows::{
         common::{GLOBAL_HWND, IS_CORE_RUNNING, IS_GRAB_RUNNING},
         grab::{KEYBOARD_HOOK, MOUSE_HOOK},
+        raw_input::query_keyboard_raw_input_conflict,
     },
 };
 
@@ -54,6 +55,19 @@ impl CoreImpl for PlatformCore {
         // Ensure only one instance is running
         if Self::is_run() {
             return Ok(());
+        }
+
+        match query_keyboard_raw_input_conflict() {
+            Ok(Some(conflict)) => {
+                IS_CORE_RUNNING.store(false, Ordering::SeqCst);
+                return Err(CoreError::WindowsKeyboardRawInputConflict(
+                    conflict.to_string(),
+                ));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                log::warn!("Core::start: could not check keyboard Raw Input status: {error}");
+            }
         }
 
         // Initialize a hidden window to receive Raw Input messages (WM_INPUT)
@@ -113,7 +127,7 @@ impl CoreImpl for PlatformCore {
         }
 
         // Destroy the message-only window
-        let hwnd = GLOBAL_HWND.swap(null_mut(),Ordering::SeqCst);
+        let hwnd = GLOBAL_HWND.swap(null_mut(), Ordering::SeqCst);
         if !hwnd.is_null() {
             unsafe {
                 let _ = PostMessageW(Some(HWND(hwnd)), WM_QUIT, WPARAM(0), LPARAM(0));
