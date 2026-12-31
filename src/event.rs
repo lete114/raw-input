@@ -30,7 +30,7 @@ pub struct Point {
 ///
 /// fn handle_event(event: Event) {
 ///     match event {
-///         Event::KeyDown { key: Key::Escape } => println!("Escape pressed!"),
+///         Event::KeyDown { key: Key::Escape, .. } => println!("Escape pressed!"),
 ///         _ => {}
 ///     }
 /// }

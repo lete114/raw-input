@@ -28,6 +28,7 @@ use crate::{
                 LISTEN_MOUSE_MOVE, LISTEN_MOUSE_WHEEL, LISTENS_ALL, update_state, utils,
             },
             keycode::code_to_key,
+            raw_input::warn_on_keyboard_raw_input_conflict,
         },
     },
     subscription::SubscriptionHandle,
@@ -39,6 +40,7 @@ impl ListenImpl for PlatformListen {
             return;
         }
 
+        warn_on_keyboard_raw_input_conflict("Listen::start");
         LISTEN_FLAG.store(LISTENS_ALL, Ordering::SeqCst);
     }
 
